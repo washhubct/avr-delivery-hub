@@ -109,13 +109,30 @@ function isAdminOrStaffRole(role) {
         || role === 'staff';
 }
 
-// Registra accesso in Firestore
+// Registra accesso in Firestore: a ogni caricamento della pagina e, per i tab o
+// le PWA lasciati aperti, quando tornano in primo piano (al massimo una volta al
+// giorno per utente: chiave lmLogGiorno_<email> = giorno di Roma dell'ultimo log).
+var logAccessoStato = { uid: null, ruolo: null, inCorso: false, giorno: {} };
+
+function logGiornoRoma() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+function logGiornoLetto(email) {
+    try { return localStorage.getItem('lmLogGiorno_' + email) || logAccessoStato.giorno[email] || ''; }
+    catch (e) { return logAccessoStato.giorno[email] || ''; }
+}
+
 async function logAccesso(user, role) {
+    var email = (user.email || '').toLowerCase();
+    logAccessoStato.uid = user.uid;
+    logAccessoStato.ruolo = role;
+    logAccessoStato.inCorso = true;
     try {
         var ua = navigator.userAgent || '';
         var isMobile = /Mobile|Android|iPhone|iPad/i.test(ua);
         await db.collection('accessLog').add({
-            email: user.email,
+            email: email,
             uid: user.uid,
             ruolo: role,
             dispositivo: isMobile ? 'Mobile' : 'Desktop',
@@ -123,10 +140,23 @@ async function logAccesso(user, role) {
             timestamp: firebase.firestore.FieldValue.serverTimestamp(),
             data: new Date().toLocaleDateString('it-IT', {day:'2-digit', month:'2-digit', year:'numeric'})
         });
+        logAccessoStato.giorno[email] = logGiornoRoma();
+        try { localStorage.setItem('lmLogGiorno_' + email, logAccessoStato.giorno[email]); } catch (e) { /* storage bloccato: resta in memoria */ }
     } catch (e) {
         console.warn('Errore log accesso:', e.message);
+    } finally {
+        logAccessoStato.inCorso = false;
     }
 }
+
+document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState !== 'visible' || logAccessoStato.inCorso) return;
+    var user = state.user;
+    // Solo dopo il primo log della sessione: prima il ruolo non è ancora risolto
+    if (!user || user.uid !== logAccessoStato.uid) return;
+    if (logGiornoLetto((user.email || '').toLowerCase()) === logGiornoRoma()) return;
+    logAccesso(user, logAccessoStato.ruolo);
+});
 
 function doLogin() {
     var email = document.getElementById('loginEmail').value.trim();

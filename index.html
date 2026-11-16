@@ -783,12 +783,20 @@
             <div class="card">
                 <h3 class="card-title">Registro accessi</h3>
                 <div class="toolbar">
-                    <input type="text" id="searchLog" class="input search-input" placeholder="Cerca per email..." oninput="renderLogAccessi()">
-                    <select id="filterRuolo" class="input filter-select" onchange="renderLogAccessi()">
+                    <input type="text" id="searchLog" class="input search-input" placeholder="Cerca per email..." oninput="renderLogAccessi(true)">
+                    <select id="filterRuolo" class="input filter-select" onchange="renderLogAccessi(true)">
                         <option value="">Tutti i ruoli</option>
                         <option value="superadmin">Admin</option>
+                        <option value="amministratore">Amministratore</option>
+                        <option value="risorse_umane">Risorse umane</option>
+                        <option value="responsabile">Responsabile</option>
                         <option value="staff">Staff</option>
                         <option value="driver">Driver</option>
+                    </select>
+                    <select id="filterLogPeriodo" class="input filter-select" onchange="renderLogAccessi(true)">
+                        <option value="7">Ultimi 7 giorni</option>
+                        <option value="30" selected>Ultimi 30 giorni</option>
+                        <option value="90">Ultimi 90 giorni</option>
                     </select>
                 </div>
                 <div class="table-wrap">
