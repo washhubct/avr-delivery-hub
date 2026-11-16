@@ -131,11 +131,13 @@ async function renderReportFinanziario() {
         ricEl.innerHTML = rigaWH + visibili.map(function(r) {
             var stile = (r.escludi || r.azienda === 'washhub') ? 'opacity:.5' : '';
             var fonte = r.competenzaFonte === 'manuale' ? ' ✎' : '';
+            // Fattura su più mesi: qui c'è la sola quota del mese
+            var quota = r.ripartita ? '<div style="font-size:11px;color:var(--accent)" title="Ripartita in parti uguali su ' + escapeHtml(r.ripartita.mesi.map(meseLabel).join(', ')) + '">quota di ' + r.ripartita.mesi.length + ' mesi · fattura ' + formatCurrency(r.ripartita.imponibile) + '</div>' : '';
             var daReg = r.daRegistrare ? ' <span title="Arrivata su Fatture in Cloud, non ancora registrata (si registra dopo il pagamento)" style="font-size:10px;color:var(--warning)">da registrare</span>' : '';
             return '<tr style="' + stile + '">' +
                 '<td>' + formatDateIt(r.data) + fonte + '<div style="font-size:11px;color:var(--text-light)">' + escapeHtml(r.numero || '') + daReg + '</div></td>' +
                 '<td><strong>' + escapeHtml(r.fornitore) + '</strong><div style="font-size:11px;color:var(--text-muted)">' + escapeHtml(r.descrizione) + '</div></td>' +
-                '<td style="text-align:right">' + formatCurrency(r.imponibile) + '<div style="font-size:11px;color:var(--text-light)">lordo ' + formatCurrency(r.lordo) + '</div></td>' +
+                '<td style="text-align:right">' + formatCurrency(r.imponibile) + '<div style="font-size:11px;color:var(--text-light)">lordo ' + formatCurrency(r.lordo) + '</div>' + quota + '</td>' +
                 '<td>' + selA(r) + '</td>' +
                 '<td>' + selV(r) + '</td>' +
                 '<td><button class="btn btn-sm" title="Cambia mese di competenza / escludi" onclick="rfEditRicevuta(\'' + r.ficId + '\')">✏️</button></td>' +
@@ -275,23 +277,56 @@ async function rfClassifica(ficId, fornitoreId, campo, valore) {
 function rfEditEmessa(ficId) { rfEditCompetenza('emessa', ficId); }
 function rfEditRicevuta(ficId) { rfEditCompetenza('ricevuta', ficId); }
 
+// Mesi da `da` ad `a` compresi (al più 13: oltre i 12 il salvataggio rifiuta)
+function rfMesiTra(da, a) {
+    var out = [], p = da.split('-').map(Number), y = p[0], m = p[1];
+    for (var k = da; k <= a && out.length < 13; k = y + '-' + String(m).padStart(2, '0')) { out.push(k); m++; if (m > 12) { m = 1; y++; } }
+    return out;
+}
+
+// Elenco dei mesi scelti nella finestra: null se il periodo non è valido
+function rfMesiScelti() {
+    var da = document.getElementById('rfOvMese').value, el = document.getElementById('rfOvMeseFino'), a = el ? el.value : '';
+    if (!/^\d{4}-\d{2}$/.test(da) || (a && !/^\d{4}-\d{2}$/.test(a)) || (a && a < da)) return null;
+    var mesi = a ? rfMesiTra(da, a) : [da];
+    return mesi.length > 12 ? null : mesi;
+}
+
+function rfAnteprimaQuote(importo) {
+    var el = document.getElementById('rfOvQuote'), mesi = rfMesiScelti();
+    if (!el) return;
+    if (!mesi) el.textContent = 'Periodo non valido (al più 12 mesi, il secondo dopo il primo).';
+    else if (mesi.length < 2) el.textContent = 'Tutta la fattura su ' + meseLabel(mesi[0]) + '.';
+    else el.textContent = mesi.length + ' mesi in parti uguali: ' + formatCurrency(importo / mesi.length) + ' al mese (' + mesi.map(meseLabel).join(', ') + ').';
+}
+
 function rfEditCompetenza(tipo, ficId) {
     var lista = (rfState.fm && rfState.fm[tipo === 'emessa' ? 'emesse' : 'ricevute']) || [];
     var r = lista.find(function(x) { return String(x.ficId) === String(ficId); });
     if (!r) return;
-    var html = '<p style="color:var(--text-muted);font-size:13px;margin-bottom:12px">' + escapeHtml(r.descrizione || r.fornitore || r.cliente || '') + '<br>' + formatDateIt(r.data) + ' · ' + formatCurrency(r.imponibile) + '</p>' +
+    // Ricevuta su più mesi: la riga porta la quota, qui si lavora sull'importo intero
+    var intero = r.ripartita ? r.ripartita.imponibile : r.imponibile;
+    var mesi = r.ripartita ? r.ripartita.mesi : [r.meseCompetenza];
+    var fino = tipo === 'ricevuta' ? '<div class="form-group"><label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Fino al mese (solo se la fattura copre più mesi)</label>' +
+        '<input type="month" id="rfOvMeseFino" class="input" value="' + escapeHtml(mesi.length > 1 ? mesi[mesi.length - 1] : '') + '" oninput="rfAnteprimaQuote(' + Number(intero) + ')">' +
+        '<div id="rfOvQuote" style="font-size:12px;color:var(--text-muted);margin-top:6px"></div></div>' : '';
+    var html = '<p style="color:var(--text-muted);font-size:13px;margin-bottom:12px">' + escapeHtml(r.descrizione || r.fornitore || r.cliente || '') + '<br>' + formatDateIt(r.data) + ' · ' + formatCurrency(intero) + '</p>' +
         '<div class="form-group"><label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Mese di competenza</label>' +
-        '<input type="month" id="rfOvMese" class="input" value="' + escapeHtml(r.meseCompetenza) + '"></div>' +
+        '<input type="month" id="rfOvMese" class="input" value="' + escapeHtml(mesi[0]) + '"' + (fino ? ' oninput="rfAnteprimaQuote(' + Number(intero) + ')"' : '') + '></div>' + fino +
         '<label style="display:flex;align-items:center;gap:8px;margin:12px 0;font-size:13px"><input type="checkbox" id="rfOvEscludi"' + (r.escludi ? ' checked' : '') + '> Escludi dal report</label>' +
         '<button class="btn btn-primary" style="width:100%" onclick="rfSalvaCompetenza(\'' + tipo + '\',\'' + ficId + '\')">Salva</button>';
     openModal('Competenza fattura ' + escapeHtml(r.numero || ''), html);
+    if (fino) rfAnteprimaQuote(intero);
 }
 
 async function rfSalvaCompetenza(tipo, ficId) {
-    var mese = document.getElementById('rfOvMese').value;
-    if (!/^\d{4}-\d{2}$/.test(mese)) { toast('Mese non valido', 'error'); return; }
+    var mesi = rfMesiScelti();
+    if (!mesi) { toast('Mese non valido', 'error'); return; }
     try {
-        await db.collection('fattureOverride').doc(tipo + '_' + ficId).set({ meseCompetenza: mese, escludi: document.getElementById('rfOvEscludi').checked, aggiornatoIl: new Date().toISOString(), aggiornatoDa: state.user.email }, { merge: true });
+        var ov = { meseCompetenza: mesi[0], escludi: document.getElementById('rfOvEscludi').checked, aggiornatoIl: new Date().toISOString(), aggiornatoDa: state.user.email };
+        // Più mesi: il sync ripartisce in parti uguali; elenco vuoto = un mese solo (toglie una ripartizione di prima)
+        if (tipo === 'ricevuta') ov.mesiCompetenza = mesi.length > 1 ? mesi : [];
+        await db.collection('fattureOverride').doc(tipo + '_' + ficId).set(ov, { merge: true });
         closeModal();
         await rfSyncFic();
     } catch (e) { toast('Errore: ' + e.message, 'error'); }

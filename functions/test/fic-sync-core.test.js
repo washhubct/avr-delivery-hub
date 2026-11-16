@@ -115,3 +115,84 @@ test('da registrare: solo fornitori in elenco, competenza dalle righe XML, costo
     assert.equal(o.azienda, 'washhub');
     assert.equal(o.meseCompetenza, '2026-11');
 });
+
+test('mesiDaTesto: intervallo o elenco di mesi nella riga, null con un mese solo', () => {
+    assert.deepEqual(C.mesiDaTesto('CANONE LOCAZIONE SETTEMBRE - OTTOBRE 2026'), ['2026-09', '2026-10']);
+    assert.deepEqual(C.mesiDaTesto('CANONE LOCAZIONE LUGLIO - AGOSTO 2026'), ['2026-07', '2026-08']);
+    assert.deepEqual(C.mesiDaTesto('lug/ago 26'), ['2026-07', '2026-08']);
+    assert.deepEqual(C.mesiDaTesto('luglio 2026 - agosto 2026'), ['2026-07', '2026-08']);
+    assert.deepEqual(C.mesiDaTesto('canone dicembre - gennaio 2027'), ['2026-12', '2027-01']);
+    assert.deepEqual(C.mesiDaTesto('trimestre da luglio a settembre 2026'), ['2026-07', '2026-08', '2026-09']);
+    assert.deepEqual(C.mesiDaTesto('agosto-settembre-ottobre 2026'), ['2026-08', '2026-09', '2026-10']);
+    // "e" e "," elencano: solo i mesi scritti, non quelli in mezzo
+    assert.deepEqual(C.mesiDaTesto('Consulenza luglio e ottobre 2026'), ['2026-07', '2026-10']);
+    assert.deepEqual(C.mesiDaTesto('luglio, agosto e settembre 2026'), ['2026-07', '2026-08', '2026-09']);
+    assert.equal(C.mesiDaTesto('Consulenza LUGLIO 2026'), null);
+    assert.equal(C.mesiDaTesto('saldo luglio e acconto agosto 2026'), null);
+    assert.equal(C.mesiDaTesto('ottobre - ottobre 2026'), null);
+    assert.equal(C.mesiDaTesto('gennaio 2025 - dicembre 2026'), null); // più di 12 mesi
+    assert.equal(C.mesiDaTesto('Consumi dal 16.09.2026 al 15.10.2026'), null); // periodo a date: resta un mese solo
+    assert.equal(C.mesiDaTesto('Giusto Contratto del 16/06/2026'), null);
+});
+
+test('ricevuta su più mesi: dal testo o dall\'elenco sull\'override, quote uguali e importo intero a parte', () => {
+    const canone = { id: 435121918, date: '2026-09-01', invoice_number: '61', entity: { id: 50912778, name: "IMMOBILIARE D'AGATA SRL" }, description: 'LOCAZIONE TRATTO DI TERRENO', items_list: [{ name: 'CANONE LOCAZIONE SETTEMBRE - OTTOBRE 2026' }], amount_net: 3320, amount_vat: 730.4, amount_gross: 4050.4 };
+    const r = C.normalizzaRicevuta(canone, { azienda: 'lastmile', voce: 'altro' }, null);
+    assert.deepEqual(r.mesiCompetenza, ['2026-09', '2026-10']);
+    assert.equal(r.meseCompetenza, '2026-09');
+    assert.equal(r.competenzaFonte, 'testo');
+    assert.equal(r.imponibile, 3320);
+
+    // un mese solo a mano vince sul testo: niente ripartizione
+    const unMese = C.normalizzaRicevuta(canone, null, { meseCompetenza: '2026-10', mesiCompetenza: [] });
+    assert.equal(unMese.mesiCompetenza, undefined);
+    assert.equal(unMese.meseCompetenza, '2026-10');
+    assert.equal(unMese.competenzaFonte, 'manuale');
+
+    // elenco a mano: vince su testo e su meseCompetenza; valori non validi e doppioni scartati
+    const cons = { id: 440139592, date: '2026-10-05', invoice_number: '206', entity: { id: 54454470, name: 'M&R CONSULTING SRL STP' }, description: 'Consulenza', amount_net: 3163.68, amount_vat: 696.01, amount_gross: 3859.65 };
+    const m = C.normalizzaRicevuta(cons, { azienda: 'lastmile' }, { meseCompetenza: '2026-10', mesiCompetenza: ['2026-08', '2026-07', '2026-07', 'agosto'] });
+    assert.deepEqual(m.mesiCompetenza, ['2026-07', '2026-08']);
+    assert.equal(m.competenzaFonte, 'manuale');
+    assert.equal(C.normalizzaRicevuta(cons, null, { mesiCompetenza: ['2026-07'] }).meseCompetenza, '2026-07');
+    assert.equal(C.normalizzaRicevuta(cons, null, { mesiCompetenza: ['2026-07'] }).mesiCompetenza, undefined);
+
+    const altra = C.normalizzaRicevuta({ id: 7, date: '2026-09-10', entity: { id: 5, name: 'ENI' }, amount_net: 100, amount_vat: 22, amount_gross: 122 }, { azienda: 'lastmile', voce: 'carburante' });
+    const g = C.raggruppaPerMese([], [r, m, altra]);
+    assert.deepEqual(Object.keys(g).sort(), ['2026-07', '2026-08', '2026-09', '2026-10']);
+    const set = g['2026-09'].ricevute.find((x) => x.ficId === 435121918), ott = g['2026-10'].ricevute.find((x) => x.ficId === 435121918);
+    assert.equal(set.imponibile, 1660); assert.equal(ott.imponibile, 1660);
+    assert.equal(set.iva, 365.2); assert.equal(set.lordo, 2025.2);
+    assert.equal(set.meseCompetenza, '2026-09'); assert.equal(ott.meseCompetenza, '2026-10');
+    assert.deepEqual(ott.ripartita, { mesi: ['2026-09', '2026-10'], imponibile: 3320, iva: 730.4, lordo: 4050.4 });
+    assert.equal(set.mesiCompetenza, undefined);
+    assert.equal(altra.ripartita, undefined);
+    assert.deepEqual(g['2026-09'].totali.costiPerVoce, { altro: 1660, carburante: 100 });
+    assert.equal(g['2026-09'].totali.nRicevute, 2);
+    assert.deepEqual(g['2026-10'].totali.costiPerVoce, { altro: 1660 });
+    assert.deepEqual(g['2026-07'].totali.costiPerVoce, { altro: 1581.84 });
+    assert.equal(g['2026-08'].totali.costiImponibile, 1581.84);
+    // i centesimi che avanzano vanno sull'ultimo mese: la somma delle quote è l'importo della fattura
+    const lug = g['2026-07'].ricevute[0], ago = g['2026-08'].ricevute[0];
+    assert.equal(lug.iva, 348); assert.equal(ago.iva, 348.01);
+    assert.equal(Math.round((lug.lordo + ago.lordo) * 100), 385965);
+});
+
+test('ripartisci: esclusa resta fuori dai totali di ogni mese, nota di credito col segno meno', () => {
+    const doc = { id: 3, date: '2026-10-05', entity: { id: 1, name: 'X' }, description: 'Storno canone luglio - settembre 2026', amount_net: 100, amount_vat: 22, amount_gross: 122 };
+    const nc = C.normalizzaRicevuta(doc, { azienda: 'lastmile' }, null);
+    nc.imponibile = -nc.imponibile; nc.iva = -nc.iva; nc.lordo = -nc.lordo; // come fa il sync con le note di credito
+    const q = C.ripartisci(nc);
+    assert.deepEqual(q.map((x) => x.imponibile), [-33.33, -33.33, -33.34]);
+    assert.equal(q[0].ripartita.imponibile, -100);
+    const g = C.raggruppaPerMese([], [C.normalizzaRicevuta(doc, { azienda: 'lastmile' }, { escludi: true })]);
+    assert.equal(g['2026-08'].ricevute.length, 1);
+    assert.equal(g['2026-08'].ricevute[0].escludi, true);
+    assert.equal(g['2026-08'].totali.costiImponibile, 0);
+});
+
+test('da registrare: l\'intervallo di mesi si legge anche dalle righe XML', () => {
+    const r = C.normalizzaDaRegistrare({ id: 9, emission_date: '2026-11-04', ei_number: '1/A', supplier_name: 'FRATELLI ARENA S.R.L.', amount_net: 200, amount_vat: 44, amount_gross: 244 }, ['CANONE', 'COMPETENZA ottobre - novembre 2026'], undefined, undefined);
+    assert.deepEqual(r.mesiCompetenza, ['2026-10', '2026-11']);
+    assert.deepEqual(C.ripartisci(r).map((x) => [x.meseCompetenza, x.imponibile, x.daRegistrare]), [['2026-10', 100, true], ['2026-11', 100, true]]);
+});
