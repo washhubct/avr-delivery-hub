@@ -1098,6 +1098,29 @@ exports.pushStimoloClassifica = onSchedule(
 // Uso da CLI (anteprima dei testi senza inviare): non è una Cloud Function, il deploy la ignora
 exports.cliStimoloClassifica = async () => eseguiStimoloClassifica(true);
 
+// Ritorno creato dall'app driver → costoFattura e costoDriver li scrive il server
+// (ritorni-core.js): l'app non li manda più e quelli di un'app vecchia ancora
+// aperta vengono sovrascritti. L'update non tocca `stato`, quindi
+// pushEsitoRitorno qui sotto non notifica nulla.
+const Ritorni = require('./ritorni-core.js');
+
+exports.ritornoCostiServer = onDocumentCreated(
+    { document: 'ritorni/{id}', region: 'europe-west1' },
+    async (event) => {
+        const r = event.data && event.data.data();
+        if (!r || r.fonte !== 'driver_app') return;
+        const email = String(r.driverEmail || '').toLowerCase();
+        const a = email ? await db.collection('driverAnagrafica').where('email', '==', email).limit(1).get() : null;
+        const costi = Ritorni.costiRitorno(r, a && !a.empty ? a.docs[0].data() : null);
+        try {
+            await event.data.ref.update(costi);
+        } catch (e) {
+            // Ritorno cancellato dal driver subito dopo la creazione: niente da aggiornare
+            if (e.code !== 5) throw e;
+        }
+    }
+);
+
 // Cambio stato ritorno (accettato/rifiutato) → notifica al driver
 exports.pushEsitoRitorno = onDocumentUpdated(
     {
@@ -2339,7 +2362,7 @@ exports.emailRitorniMensili = onSchedule(
         const mese = mesePrecedente(giornoInRome(new Date()).slice(0, 7));
         const [anno, mm] = mese.split('-');
         const meseLabel = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'][parseInt(mm, 10) - 1] + ' ' + anno;
-        const PREZZO = 6.90;
+        const PREZZO = Ritorni.PREZZO_RITORNO;
         const snap = await db.collection('ritorni').where('mese', '==', mese).get();
         const accettati = [], inAttesa = [];
         snap.forEach((d) => {
