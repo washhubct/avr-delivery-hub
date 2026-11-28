@@ -55,3 +55,48 @@ test('riepilogo: totale = somma saldi, per sezione netto crediti', () => {
     assert.deepEqual(r.perSezione, { erario: 9000.5, inps: 9000, regioni: 200, enti_locali: 50, altri: 300 });
     assert.deepEqual(F.riepilogoF24([]), { n: 0, totale: 0, perSezione: { erario: 0, inps: 0, regioni: 0, enti_locali: 0, altri: 0 } });
 });
+
+// Caso reale di ottobre 2026: delega con scadenza 16/11 e ricevuta Entratel di addebito del 13/11
+const modello = { id: '2026-10_20261116_2420245', file: 'f24/2026-10/cli_F24_ottobre_2026.pdf', dataVersamento: '2026-11-16', codiceFiscale: '06183200879', saldo: 24202.45, totDebiti: 28281.07, totCrediti: 4078.62, quietanzato: false, fic: { taxId: 2068370 },
+    sezioni: { erario: { debito: 5476.57, credito: 4078.62 }, inps: { debito: 22562.97, credito: 0 }, regioni: { debito: 153.61, credito: 0 }, enti_locali: { debito: 87.92, credito: 0 }, altri: { debito: 0, credito: 0 } } };
+const ricevuta = { id: '2026-10_20261113_2420245', file: 'f24/2026-10/posta_31a4b4ed_QUIETANZA.pdf', dataVersamento: '2026-11-13', codiceFiscale: '06183200879', saldo: 24202.45, totDebiti: 0, totCrediti: 0, quietanzato: true, sezioni: {} };
+
+test('stessaDelega: la quietanza con data di addebito diversa dalla scadenza è la stessa delega', () => {
+    assert.equal(F.soloRicevuta(ricevuta), true);
+    assert.equal(F.soloRicevuta(modello), false);
+    assert.equal(F.stessaDelega(modello, ricevuta), true);
+    assert.equal(F.stessaDelega(modello, Object.assign({}, ricevuta, { saldo: 24202.40 })), false, 'saldo diverso');
+    assert.equal(F.stessaDelega(modello, Object.assign({}, ricevuta, { codiceFiscale: 'ALTRO' })), false, 'codice fiscale diverso');
+    assert.equal(F.stessaDelega(modello, Object.assign({}, ricevuta, { dataVersamento: '2026-12-16' })), false, 'un mese dopo');
+    // due deleghe vere con lo stesso saldo in date diverse restano distinte
+    assert.equal(F.stessaDelega(modello, Object.assign({}, modello, { id: 'z', dataVersamento: '2026-11-13' })), false);
+    assert.equal(F.stessaDelega(modello, Object.assign({}, modello, { id: 'z' })), true, 'stessa data');
+    assert.equal(F.stessaDelega({ saldo: 10 }, { saldo: 10 }), false, 'senza data non si decide');
+});
+
+test('unisciQuietanze: resta il modello con le sezioni, la quietanza non entra nelle somme', () => {
+    for (const lista of [[ricevuta, modello], [modello, ricevuta]]) {
+        const u = F.unisciQuietanze(lista);
+        assert.equal(u.moduli.length, 1);
+        const m = u.moduli[0];
+        assert.equal(m.id, modello.id);
+        assert.equal(m.quietanzato, true);
+        assert.equal(m.quietanzaFile, ricevuta.file);
+        assert.equal(m.quietanzaData, '2026-11-13');
+        assert.equal(m.fic.taxId, 2068370);
+        assert.deepEqual(u.uniti, [{ tenuto: modello.id, tolto: ricevuta.id, file: ricevuta.file }]);
+        const r = F.riepilogoF24(u.moduli);
+        assert.equal(r.n, 1);
+        assert.equal(r.totale, 24202.45);
+        assert.deepEqual(r.perSezione, { erario: 1397.95, inps: 22562.97, regioni: 153.61, enti_locali: 87.92, altri: 0 });
+    }
+    assert.equal(modello.quietanzato, false, 'non modifica gli oggetti in ingresso');
+});
+
+test('unisciQuietanze: deleghe diverse non si toccano', () => {
+    const altra = Object.assign({}, modello, { id: 'inail', saldo: 310.2, totDebiti: 310.2, totCrediti: 0 });
+    const u = F.unisciQuietanze([modello, altra]);
+    assert.equal(u.moduli.length, 2);
+    assert.deepEqual(u.uniti, []);
+    assert.deepEqual(F.unisciQuietanze([]), { moduli: [], uniti: [] });
+});

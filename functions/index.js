@@ -1869,6 +1869,13 @@ async function elaboraF24Core({ mese, files, rimuovi, email }) {
     }
 
     moduli.sort((a, b) => String(a.dataVersamento || '').localeCompare(String(b.dataVersamento || '')));
+    // la quietanza di una delega già nel mese non è un secondo F24: un modulo solo, niente doppia somma
+    const unione = F24.unisciQuietanze(moduli);
+    moduli = unione.moduli;
+    unione.uniti.forEach((u) => {
+        esiti.filter((x) => x.stato === 'ok' && x.id === u.tolto).forEach((x) => { x.stato = 'duplicato'; x.unitoA = u.tenuto; x.messaggio = x.file.split('/').pop() + ': quietanza o copia di una delega già presente, non sommata'; });
+        console.log('[elaboraF24] ' + mese + ': ' + u.tolto + ' unito a ' + u.tenuto);
+    });
     const r = F24.riepilogoF24(moduli);
     const upd = { mese };
     if (r.n > 0) {

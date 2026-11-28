@@ -113,4 +113,52 @@ function riepilogoF24(moduli) {
     return { n: (moduli || []).length, totale: r2(totale), perSezione };
 }
 
-module.exports = { F24_SCHEMA, SYSTEM_PROMPT, SEZIONI, idDelega, moduloDaDelega, riepilogoF24 };
+// Ricevuta di pagamento senza il modello: solo saldo e data di addebito, sezioni tutte a zero
+// (es. esito Entratel "ADDEBITATO").
+function soloRicevuta(m) {
+    return (Number(m.saldo) || 0) > 0 && !(Number(m.totDebiti) || 0) && !(Number(m.totCrediti) || 0);
+}
+
+const GIORNI_QUIETANZA = 10;
+const giorni = (a, b) => Math.abs(Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000;
+
+// Due moduli sono la stessa delega se hanno stesso saldo, stesso codice fiscale (quando c'è su
+// entrambi) e stessa data di versamento. Se uno dei due è una quietanza / ricevuta di pagamento
+// la data può differire di qualche giorno: la delega riporta la scadenza (16/11), la quietanza
+// il giorno dell'addebito (13/11).
+function stessaDelega(a, b) {
+    if (!a || !b || !a.dataVersamento || !b.dataVersamento) return false;
+    if (Math.abs((Number(a.saldo) || 0) - (Number(b.saldo) || 0)) >= 0.01) return false;
+    const cfA = String(a.codiceFiscale || '').toUpperCase(), cfB = String(b.codiceFiscale || '').toUpperCase();
+    if (cfA && cfB && cfA !== cfB) return false;
+    if (a.dataVersamento === b.dataVersamento) return true;
+    const ricevuta = a.quietanzato || b.quietanzato || soloRicevuta(a) || soloRicevuta(b);
+    return !!ricevuta && giorni(a.dataVersamento, b.dataVersamento) <= GIORNI_QUIETANZA;
+}
+
+// Nei moduli di un mese la quietanza di una delega già presente non è un secondo F24: resta un
+// modulo solo (quello con le sezioni compilate), marcato quietanzato con il file della ricevuta.
+// Restituisce { moduli, uniti: [{ tenuto, tolto, file }] }.
+function unisciQuietanze(moduli) {
+    const out = [], uniti = [];
+    (moduli || []).forEach((m) => {
+        const i = out.findIndex((x) => x.id !== m.id && stessaDelega(x, m));
+        if (i < 0) { out.push(m); return; }
+        const tieniNuovo = soloRicevuta(out[i]) && !soloRicevuta(m);
+        const tenuto = tieniNuovo ? m : out[i], tolto = tieniNuovo ? out[i] : m;
+        const unito = Object.assign({}, tenuto);
+        if (tolto.quietanzato || soloRicevuta(tolto)) {
+            unito.quietanzato = true;
+            unito.quietanzaFile = tolto.file || null;
+            unito.quietanzaData = tolto.dataVersamento || null;
+        } else if (tenuto.quietanzaFile === undefined && tolto.quietanzaFile) {
+            unito.quietanzaFile = tolto.quietanzaFile; unito.quietanzaData = tolto.quietanzaData || null;
+        }
+        if (!unito.fic && tolto.fic) unito.fic = tolto.fic;
+        out[i] = unito;
+        uniti.push({ tenuto: tenuto.id, tolto: tolto.id, file: tolto.file || null });
+    });
+    return { moduli: out, uniti };
+}
+
+module.exports = { F24_SCHEMA, SYSTEM_PROMPT, SEZIONI, idDelega, moduloDaDelega, riepilogoF24, soloRicevuta, stessaDelega, unisciQuietanze };

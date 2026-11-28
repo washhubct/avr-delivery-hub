@@ -1,4 +1,5 @@
 'use strict';
+const { stessaDelega } = require('./f24-core.js');
 // LAST MILE — Posta amministrativa: logica pura per l'import automatico di
 // buste paga e F24 dalle mail del consulente del lavoro (M&R Consulting).
 // Niente rete: testabile con node --test. La parte Gmail sta in gmail-dwd.js,
@@ -63,9 +64,10 @@ function mesiVicini(mese, prima, dopo) {
     return out;
 }
 
-// Stessa delega (stessa scadenza e stesso saldo) già presente in una lista di moduli
+// Stessa delega già presente in una lista di moduli (stesso saldo, codice fiscale e data;
+// per una quietanza la data può differire di qualche giorno: vedi F24.stessaDelega)
 function trovaModuloUguale(moduli, m) {
-    return (moduli || []).find((x) => x.id !== m.id && String(x.dataVersamento || '') === String(m.dataVersamento || '') && Math.abs((Number(x.saldo) || 0) - (Number(m.saldo) || 0)) < 0.01) || null;
+    return (moduli || []).find((x) => x.id !== m.id && stessaDelega(x, m)) || null;
 }
 
 // Estrae gli allegati dal payload Gmail (users.messages.get format=full), ricorsivo

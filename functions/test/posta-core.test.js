@@ -36,6 +36,10 @@ test('mesiVicini e trovaModuloUguale', () => {
     const a = { id: 'x', dataVersamento: '2026-08-20', saldo: 19370.16 };
     assert.equal(P.trovaModuloUguale([{ id: 'y', dataVersamento: '2026-08-20', saldo: 19370.16 }], a).id, 'y');
     assert.equal(P.trovaModuloUguale([a], a), null);
+    // quietanza del mese dopo: addebito il 13/11, delega con scadenza 16/11 già su un mese vicino
+    const q = { id: 'q', dataVersamento: '2026-11-13', saldo: 24202.45, totDebiti: 0, totCrediti: 0, quietanzato: true };
+    assert.equal(P.trovaModuloUguale([{ id: 'd', dataVersamento: '2026-11-16', saldo: 24202.45, totDebiti: 28281.07 }], q).id, 'd');
+    assert.equal(P.trovaModuloUguale([{ id: 'd', dataVersamento: '2026-11-16', saldo: 100, totDebiti: 100 }], q), null);
 });
 
 test('allegatiDaPayload: ricorsivo, salta le parti senza attachmentId', () => {
